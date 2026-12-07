@@ -59,63 +59,102 @@ def _fetch_global_market(session):
     }
 
 
+def _decorate_source_data(data, fallback_timestamp, now_ts):
+    if not isinstance(data, dict):
+        return None
+    result = dict(data)
+    fetched_at = int(result.get("fetched_at_utc") or fallback_timestamp or 0)
+    age = max(0, now_ts - fetched_at) if fetched_at else None
+    result["fetched_at_utc"] = fetched_at or None
+    result["age_seconds"] = age
+    result["stale"] = age is None or age > MAX_STALE_SECONDS
+    return result
+
+
 def refresh_global_market_context(previous=None, now_ts=None, session=None, force=False):
-    """Refresh at most every 15m; retain last good values briefly on provider errors."""
+    """Refresh each provider independently; never let one fresh source hide another stale source."""
     now_ts = int(now_ts if now_ts is not None else time.time())
     session = session or requests
     previous = previous if isinstance(previous, dict) else {}
     previous_timestamp = int(previous.get("timestamp_utc", 0) or 0)
-    if not force and previous_timestamp and 0 <= now_ts - previous_timestamp < CACHE_TTL_SECONDS:
-        cached = dict(previous)
-        cached["cache_hit"] = True
-        cached["age_seconds"] = now_ts - previous_timestamp
-        cached["stale"] = cached["age_seconds"] > MAX_STALE_SECONDS
-        return cached
-
     result = {
-        "timestamp_utc": now_ts,
-        "cache_hit": False,
-        "fear_greed": previous.get("fear_greed"),
-        "global_market": previous.get("global_market"),
+        "timestamp_utc": previous_timestamp,
+        "cache_hit": True,
+        "fear_greed": None,
+        "global_market": None,
         "errors": {},
     }
-    fresh_data = False
+
     for key, fetcher in (
         ("fear_greed", _fetch_fear_greed),
         ("global_market", _fetch_global_market),
     ):
-        try:
-            result[key] = fetcher(session)
-            fresh_data = True
-        except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as error:
-            result["errors"][key] = str(error)[:240]
+        old_data = previous.get(key)
+        old_data = old_data if isinstance(old_data, dict) else None
+        old_fetched_at = int(
+            (old_data or {}).get("fetched_at_utc") or previous_timestamp or 0
+        )
+        old_age = now_ts - old_fetched_at if old_fetched_at else None
+        can_use_cache = (
+            not force and old_data is not None
+            and old_age is not None and 0 <= old_age < CACHE_TTL_SECONDS
+        )
 
-    has_data = bool(result["fear_greed"] or result["global_market"])
-    result["status"] = "ok" if not result["errors"] else ("partial" if has_data else "unavailable")
-    # Advance the cache clock only if at least one provider returned fresh data.
-    if not fresh_data:
-        result["timestamp_utc"] = previous_timestamp
-    result["age_seconds"] = 0 if fresh_data else (now_ts - previous_timestamp if previous_timestamp else None)
-    result["stale"] = bool(not fresh_data and (not previous_timestamp or now_ts - previous_timestamp > MAX_STALE_SECONDS))
+        if can_use_cache:
+            data = old_data
+        else:
+            result["cache_hit"] = False
+            try:
+                data = fetcher(session)
+                data["fetched_at_utc"] = now_ts
+            except (
+                requests.RequestException, ValueError, TypeError,
+                KeyError, AttributeError,
+            ) as error:
+                result["errors"][key] = str(error)[:240]
+                data = old_data
+
+        result[key] = _decorate_source_data(data, previous_timestamp, now_ts)
+
+    available = [
+        result[key] for key in ("fear_greed", "global_market")
+        if isinstance(result[key], dict)
+    ]
+    timestamps = [
+        item["fetched_at_utc"] for item in available
+        if item.get("fetched_at_utc") is not None
+    ]
+    result["timestamp_utc"] = max(timestamps) if timestamps else previous_timestamp
+    result["age_seconds"] = max(
+        (item["age_seconds"] for item in available if item.get("age_seconds") is not None),
+        default=None,
+    )
+    result["stale"] = not available or any(item["stale"] for item in available)
+    result["status"] = (
+        "ok" if not result["errors"] and len(available) == 2
+        else ("partial" if available else "unavailable")
+    )
     return result
 
 
 def format_global_market_context(context):
-    """Compact Persian-ready text; empty string when no usable data exists."""
+    """Compact Persian-ready text; explicitly mark partial and stale provider data."""
     if not isinstance(context, dict):
         return ""
     parts = []
     fear = context.get("fear_greed")
     if isinstance(fear, dict):
+        suffix = " (قدیمی)" if fear.get("stale") else ""
         parts.append(
-            f"ترس و طمع جهانی: {fear.get('value', '؟')}/۱۰۰ ({fear.get('classification', 'نامشخص')})"
+            f"ترس و طمع جهانی: {fear.get('value', '؟')}/۱۰۰ "
+            f"({fear.get('classification', 'نامشخص')}){suffix}"
         )
     global_market = context.get("global_market")
     if isinstance(global_market, dict):
         dominance = global_market.get("bitcoin_dominance_percent")
         if dominance is not None:
-            parts.append(f"دامیننس بیت‌کوین: {dominance}٪")
-    if not parts:
-        return ""
-    freshness = " (داده ذخیره‌شده/قدیمی)" if context.get("stale") else ""
-    return "؛ ".join(parts) + freshness
+            suffix = " (قدیمی)" if global_market.get("stale") else ""
+            parts.append(f"دامیننس بیت‌کوین: {dominance}٪{suffix}")
+    if context.get("errors"):
+        parts.append("بخشی از داده‌های جهانی دریافت نشد")
+    return "؛ ".join(parts)
