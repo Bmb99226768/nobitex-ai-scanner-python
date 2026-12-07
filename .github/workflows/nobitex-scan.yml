@@ -1,9 +1,15 @@
 name: Nobitex Spot Scanner
 
 on:
+  workflow_dispatch:
+    inputs:
+      send_bale_test:
+        description: 'ارسال یک پیام آزمایشی به بله'
+        required: true
+        type: boolean
+        default: false
   schedule:
     - cron: "*/5 * * * *"
-  workflow_dispatch:
   push:
     branches:
       - main
@@ -43,6 +49,27 @@ jobs:
 
       - name: Run unit tests
         run: python -m unittest discover -s . -p "test_*.py"
+
+      - name: Send optional Bale connection test
+        if: ${{ inputs.send_bale_test == true }}
+        env:
+          BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          from notifications import send_bale_message
+
+          result = send_bale_message(
+              "✅ پیام آزمایشی اتصال بله\n"
+              "ربات پایش بازار اسپات نوبیتکس به پیام‌رسان بله متصل است.\n"
+              "این پیام فقط برای بررسی ارتباط است؛ هیچ سفارش خرید یا فروشی ثبت نشده است."
+          )
+          if result.get("sent"):
+              print("ارسال پیام آزمایشی بله با موفقیت تأیید شد.")
+          else:
+              print("ارسال پیام آزمایشی بله ناموفق بود. جزئیات حساس در گزارش چاپ نمی‌شود.")
+              raise SystemExit(1)
+          PY
 
       - name: Run market scanner
         env:
