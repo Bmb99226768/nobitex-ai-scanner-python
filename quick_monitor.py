@@ -14,6 +14,7 @@ from intraday_engine import (
 )
 from notifications import send_bale_message
 from market_context import summarize_market_breadth
+from external_market_context import refresh_global_market_context, format_global_market_context
 
 STATE_FILE = "quick_monitor_state.json"
 REQUEST_DELAY_SECONDS = 1.0
@@ -206,11 +207,13 @@ def _send_setup_alert(state, symbol, price, setup, now_ts, candle_evidence=None,
         f"قیمت فعلی: {_fa_number(price)} تومان\n"
         f"وضعیت: {confirmation}\n"
         f"نشانه‌ها: {'؛ '.join(reasons[:4])}\n"
-        + (f"زمینه کلی بازار: {market_context.get('label_fa')} "
+        + (f"زمینه کلی بازار نوبیتکس: {market_context.get('label_fa')} "
            f"(مثبت: {_fa_number(market_context.get('advancing'))}، "
            f"منفی: {_fa_number(market_context.get('declining'))}، "
            f"میانه تغییر روزانه: {_fa_number(market_context.get('median_day_change_percent'), 2, signed=True)}٪)\n"
            if isinstance(market_context, dict) and market_context.get('sample_count', 0) else "")
+        + (f"وضعیت بازار جهانی: {format_global_market_context(market_context.get('global'))}\n"
+           if isinstance(market_context, dict) and format_global_market_context(market_context.get('global')) else "")
         + "این هشدار برای از دست نرفتن حرکت بازار است؛ به‌تنهایی دستور خرید نیست."
     )
     result = send_bale_message(message)
@@ -275,7 +278,11 @@ def run_quick_monitor():
     now_ts = int(now["timestamp_utc"])
     eligible = _eligible_markets(markets)
     market_context = summarize_market_breadth(eligible, markets, now_ts)
-    state["market_context"] = market_context
+    global_context = refresh_global_market_context(
+        previous=state.get("global_market_context"), now_ts=now_ts
+    )
+    state["global_market_context"] = global_context
+    market_context["global"] = global_context
     # Optional smoke-test limit; unset in production so every eligible market is scanned.
     try:
         market_limit = int(os.getenv("QUICK_MONITOR_MARKET_LIMIT", "0"))
@@ -385,7 +392,8 @@ def run_quick_monitor():
     state["scan_metrics"] = {
         "timestamp_utc": now_ts,
         "eligible_markets": len(eligible),
-        "market_breadth": market_context,
+        "market_breadth": {key: value for key, value in market_context.items() if key != "global"},
+        "global_market_context": global_context,
         "candidate_markets": len(candidates),
         "successful_candle_scans": success,
         "insufficient_data": insufficient,
