@@ -90,6 +90,9 @@ def refresh_global_market_context(previous=None, now_ts=None, session=None, forc
 
     has_data = bool(result["fear_greed"] or result["global_market"])
     result["status"] = "ok" if not result["errors"] else ("partial" if has_data else "unavailable")
+    # Do not advance the cache clock when every provider failed; retry next scan.
+    if not has_data and previous_timestamp:
+        result["timestamp_utc"] = previous_timestamp
     result["age_seconds"] = 0 if has_data else (now_ts - previous_timestamp if previous_timestamp else None)
     result["stale"] = bool(not has_data and (not previous_timestamp or now_ts - previous_timestamp > MAX_STALE_SECONDS))
     return result
