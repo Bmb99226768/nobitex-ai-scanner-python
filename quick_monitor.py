@@ -81,6 +81,8 @@ def _select_candle_candidates(eligible, state, now_ts):
     """Update all-market price snapshots and return only symbols needing candles."""
     snapshots = state.setdefault("market_snapshots", {})
     features = state.setdefault("features", {})
+    # Consume transient market stats immediately so they never leak into saved state.
+    market_stats = state.pop("_current_market_stats", {})
     candidates = []
 
     for symbol, udf_symbol, price in eligible:
@@ -95,7 +97,7 @@ def _select_candle_candidates(eligible, state, now_ts):
             and item.get("price_toman", 0) > 0
         ][-5:]
 
-        market = state.get("_current_market_stats", {}).get(symbol, {})
+        market = market_stats.get(symbol, {})
         try:
             day_change = float(market.get("day_change_percent", 0) or 0)
         except (TypeError, ValueError):
