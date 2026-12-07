@@ -1,0 +1,48 @@
+name: Nobitex Spot Scanner
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nobitex-spot-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: Restore scanner state cache
+        uses: actions/cache@v4
+        with:
+          path: data/state
+          key: nobitex-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            nobitex-state-v1-
+
+      - name: Run unit tests
+        run: python -m unittest discover -s . -p "test_*.py"
+
+      - name: Run market scanner
+        env:
+          BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: python quick_monitor.py
