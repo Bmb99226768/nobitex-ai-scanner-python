@@ -67,6 +67,24 @@ class QuickMonitorTests(unittest.TestCase):
         self.assertEqual([item[0] for item in selected], ["btc-rls"])
         self.assertEqual(state["market_snapshots"]["eth-rls"][-1]["price_toman"], 20020)
 
+    def test_one_hour_gradual_move_is_detected_with_retained_snapshots(self):
+        now = 1800000000
+        state = {"market_snapshots": {
+            "btc-rls": [
+                {
+                    "timestamp_utc": now - 3600 + i * 300,
+                    "price_toman": 10000 + i * 9,
+                    "day_change_percent": 0.0,
+                }
+                for i in range(12)
+            ]
+        }}
+        selected = quick_monitor._select_candle_candidates(
+            [("btc-rls", "BTCIRT", 10110)], state, now
+        )
+        self.assertEqual([item[0] for item in selected], ["btc-rls"])
+        self.assertEqual(len(state["market_snapshots"]["btc-rls"]), 13)
+
     def test_first_snapshot_only_establishes_baseline_unless_daily_move_is_large(self):
         state = {"market_snapshots": {}}
         eligible = [
