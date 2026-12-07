@@ -13,6 +13,7 @@ from intraday_engine import (
     analyze_price_wave,
 )
 from notifications import send_bale_message
+from market_context import summarize_market_breadth
 
 STATE_FILE = "quick_monitor_state.json"
 REQUEST_DELAY_SECONDS = 1.0
@@ -170,7 +171,7 @@ def _select_candle_candidates(eligible, state, now_ts):
     return candidates
 
 
-def _send_setup_alert(state, symbol, price, setup, now_ts, candle_evidence=None):
+def _send_setup_alert(state, symbol, price, setup, now_ts, candle_evidence=None, market_context=None):
     """Send only rare, fully confirmed alerts; weak WATCH setups stay in saved state."""
     if os.getenv("QUICK_MONITOR_DISABLE_NOTIFICATIONS", "").strip().lower() in {"1", "true", "yes"}:
         return "disabled"
@@ -205,7 +206,12 @@ def _send_setup_alert(state, symbol, price, setup, now_ts, candle_evidence=None)
         f"قیمت فعلی: {_fa_number(price)} تومان\n"
         f"وضعیت: {confirmation}\n"
         f"نشانه‌ها: {'؛ '.join(reasons[:4])}\n"
-        "این هشدار برای از دست نرفتن حرکت بازار است؛ به‌تنهایی دستور خرید نیست."
+        + (f"زمینه کلی بازار: {market_context.get('label_fa')} "
+           f"(مثبت: {_fa_number(market_context.get('advancing'))}، "
+           f"منفی: {_fa_number(market_context.get('declining'))}، "
+           f"میانه تغییر روزانه: {_fa_number(market_context.get('median_day_change_percent'), 2, signed=True)}٪)\n"
+           if isinstance(market_context, dict) and market_context.get('sample_count', 0) else "")
+        + "این هشدار برای از دست نرفتن حرکت بازار است؛ به‌تنهایی دستور خرید نیست."
     )
     result = send_bale_message(message)
     if result.get("sent"):
@@ -268,6 +274,8 @@ def run_quick_monitor():
     now = now_record()
     now_ts = int(now["timestamp_utc"])
     eligible = _eligible_markets(markets)
+    market_context = summarize_market_breadth(eligible, markets, now_ts)
+    state["market_context"] = market_context
     # Optional smoke-test limit; unset in production so every eligible market is scanned.
     try:
         market_limit = int(os.getenv("QUICK_MONITOR_MARKET_LIMIT", "0"))
@@ -349,6 +357,7 @@ def run_quick_monitor():
                             "one_hour_candles": (hourly.get("recent_candles") or [])[-3:],
                             "five_minute_candles": (five.get("recent_candles") or [])[-3:],
                         },
+                        market_context=market_context,
                     )
                     if alert_result == "sent":
                         sent_alerts_count += 1
@@ -376,6 +385,7 @@ def run_quick_monitor():
     state["scan_metrics"] = {
         "timestamp_utc": now_ts,
         "eligible_markets": len(eligible),
+        "market_breadth": market_context,
         "candidate_markets": len(candidates),
         "successful_candle_scans": success,
         "insufficient_data": insufficient,
