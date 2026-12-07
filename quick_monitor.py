@@ -95,7 +95,7 @@ def _select_candle_candidates(eligible, state, now_ts):
             and isinstance(item.get("timestamp_utc"), (int, float))
             and isinstance(item.get("price_toman"), (int, float))
             and item.get("price_toman", 0) > 0
-        ][-5:]
+        ][-14:]
 
         market = market_stats.get(symbol, {})
         try:
@@ -156,7 +156,7 @@ def _select_candle_candidates(eligible, state, now_ts):
             "price_toman": price,
             "day_change_percent": day_change,
         })
-        snapshots[symbol] = previous[-5:]
+        snapshots[symbol] = previous[-14:]
 
         if should_scan:
             candidates.append((symbol, udf_symbol, price))
