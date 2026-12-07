@@ -79,22 +79,24 @@ def refresh_global_market_context(previous=None, now_ts=None, session=None, forc
         "global_market": previous.get("global_market"),
         "errors": {},
     }
+    fresh_data = False
     for key, fetcher in (
         ("fear_greed", _fetch_fear_greed),
         ("global_market", _fetch_global_market),
     ):
         try:
             result[key] = fetcher(session)
+            fresh_data = True
         except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as error:
             result["errors"][key] = str(error)[:240]
 
     has_data = bool(result["fear_greed"] or result["global_market"])
     result["status"] = "ok" if not result["errors"] else ("partial" if has_data else "unavailable")
-    # Do not advance the cache clock when every provider failed; retry next scan.
-    if not has_data and previous_timestamp:
+    # Advance the cache clock only if at least one provider returned fresh data.
+    if not fresh_data:
         result["timestamp_utc"] = previous_timestamp
-    result["age_seconds"] = 0 if has_data else (now_ts - previous_timestamp if previous_timestamp else None)
-    result["stale"] = bool(not has_data and (not previous_timestamp or now_ts - previous_timestamp > MAX_STALE_SECONDS))
+    result["age_seconds"] = 0 if fresh_data else (now_ts - previous_timestamp if previous_timestamp else None)
+    result["stale"] = bool(not fresh_data and (not previous_timestamp or now_ts - previous_timestamp > MAX_STALE_SECONDS))
     return result
 
 
