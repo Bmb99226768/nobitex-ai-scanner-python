@@ -3,7 +3,7 @@ import math
 import os
 import time
 
-from bot_state import load_state, save_state, now_record, to_persian_digits
+from bot_state import STATE_DIR, load_state, save_state, now_record, to_persian_digits
 from data.market_data import get_toman_market_stats, get_market_candles
 from intraday_engine import (
     candles_from_udf,
@@ -20,6 +20,50 @@ STATE_FILE = "quick_monitor_state.json"
 REQUEST_DELAY_SECONDS = 1.0
 CANDLE_COUNT = 190
 MIN_CANDLES_5M = 60
+
+
+def _log_state_file_status(label):
+    """گزارش امن وجود و اندازه فایل وضعیت، بدون چاپ محتوای آن."""
+    path = STATE_DIR / STATE_FILE
+    backup_path = path.with_suffix(path.suffix + ".bak")
+    size = path.stat().st_size if path.exists() else 0
+    backup_size = backup_path.stat().st_size if backup_path.exists() else 0
+    print(
+        f"[STATE_DIAG] {label}: state_exists={path.exists()}, "
+        f"state_bytes={size}, backup_exists={backup_path.exists()}, "
+        f"backup_bytes={backup_size}"
+    )
+
+
+def _log_state_diagnostics(label, state, now_ts=None):
+    """گزارش تعداد و سن سوابق ضدتکرار؛ بدون نمایش هیچ داده محرمانه."""
+    sent = state.get("sent_alerts", {})
+    if not isinstance(sent, dict):
+        sent = {}
+    recent = state.get("recent_bale_alerts", [])
+    if not isinstance(recent, list):
+        recent = []
+    alert_history = state.get("alert_history", [])
+    if not isinstance(alert_history, list):
+        alert_history = []
+
+    print(
+        f"[STATE_DIAG] {label}: sent_alert_keys={len(sent)}, "
+        f"recent_bale_alerts={len(recent)}, alert_history_items={len(alert_history)}"
+    )
+    if now_ts is not None and sent:
+        latest = sorted(
+            (
+                (str(key), int(value or 0))
+                for key, value in sent.items()
+                if isinstance(value, (int, float)) or str(value).isdigit()
+            ),
+            key=lambda item: item[1],
+            reverse=True,
+        )[:10]
+        for key, timestamp in latest:
+            age_minutes = max(0, int((now_ts - timestamp) / 60))
+            print(f"[STATE_DIAG] last_sent key={key} age_minutes={age_minutes}")
 
 
 def _fa_number(value, decimals=0, signed=False):
@@ -263,6 +307,7 @@ def run_quick_monitor():
         print("خطا: دریافت آمار بازار ناموفق بود؛ وضعیت قبلی حفظ شد.")
         return 1
 
+    _log_state_file_status("before_load")
     state = load_state(STATE_FILE, {
         "features": {},
         "feature_history": {},
@@ -276,6 +321,7 @@ def run_quick_monitor():
 
     now = now_record()
     now_ts = int(now["timestamp_utc"])
+    _log_state_diagnostics("after_load", state, now_ts)
     eligible = _eligible_markets(markets)
     market_context = summarize_market_breadth(eligible, markets, now_ts)
     global_context = refresh_global_market_context(
@@ -407,6 +453,8 @@ def run_quick_monitor():
         "request_status_counts": status_counts,
     }
     save_state(STATE_FILE, state)
+    _log_state_file_status("after_save")
+    _log_state_diagnostics("after_save", state, now_ts)
 
     print(f"بازار واجد شرایط و پایش قیمت‌شده: {len(eligible)}")
     print(f"بازارهای انتخاب‌شده برای تحلیل کندلی: {len(candidates)}")
