@@ -47,6 +47,8 @@ jobs:
             nobitex-state-v1-
 
       - name: Run unit tests
+        env:
+          BOT_STATE_DIR: data/test-state
         run: python -m unittest discover -s . -p "test_*.py"
 
       - name: Send optional Bale connection test
